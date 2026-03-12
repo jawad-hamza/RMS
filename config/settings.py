@@ -75,4 +75,10 @@ REST_FRAMEWORK = {
         "rest_framework.parsers.FormParser",
         "rest_framework.parsers.MultiPartParser",
     ],
+    "DEFAULT_THROTTLE_RATES": {
+        "api": "240/minute",
+        "api_write": "90/minute",
+        "order_write": "60/minute",
+        "demo_reset": "2/hour",
+    },
 }

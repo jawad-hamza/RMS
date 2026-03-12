@@ -1584,7 +1584,6 @@
     var selectedTable = tables.find(function (table) { return table.id === Number(draft.tableId); });
     var selectedWaiter = waiters.find(function (waiter) { return waiter.id === Number(draft.waiterId); });
     var selectedRider = riders.find(function (rider) { return rider.id === Number(draft.riderId); });
-    var selectedCategory = catalog.categories.find(function (category) { return String(category.id) === String(uiState.posCategoryId); });
     var total = sumLineItems(draft.items);
     var itemCount = draft.items.reduce(function (count, item) { return count + item.qty; }, 0);
     var isDineIn = draft.orderType === "DineIn";
@@ -1604,9 +1603,6 @@
         : "Tap products to start a ticket.";
 
     var cartMetaLabel = draft.billNo ? "Bill #" + draft.billNo : itemCount ? "Live draft" : "New ticket";
-    var menuCopy = selectedCategory
-      ? "Showing " + selectedCategory.name + " items. Multi-size products ask for a variant before they enter the cart."
-      : "Tap once to add. Multi-size items ask for a variant before they enter the cart.";
 
     var serviceDetailMarkup = "";
 
@@ -1667,17 +1663,20 @@
         <div class="pos-shell">
           <header class="pos-topbar">
             <div class="pos-brand">
-              <span class="touch-badge pos-touch-badge">Touch POS</span>
+              <a class="toolbar-button pos-home-button" href="/dashboard/">Back Office</a>
             </div>
             <div class="pos-toolbar">
               <div class="pos-toolbar-row pos-toolbar-row--main">
-                <button class="toolbar-button" data-action="new-order">New Order</button>
-                <button class="toolbar-button" data-action="open-bills">Bill List</button>
-                <button class="toolbar-button" data-action="open-kitchen-queue">Kitchen Queue</button>
-                <button class="toolbar-button ${draft.orderType === "Delivery" ? "is-active" : ""}" data-action="set-order-type" data-type="Delivery">Delivery</button>
-                <button class="toolbar-button ${draft.orderType === "TakeAway" ? "is-active" : ""}" data-action="set-order-type" data-type="TakeAway">Take Away</button>
-                <button class="toolbar-button ${draft.orderType === "DineIn" ? "is-active" : ""}" data-action="set-order-type" data-type="DineIn">Dine In</button>
-                <a class="toolbar-button" href="/dashboard/">Back Office</a>
+                <div class="toolbar-group toolbar-group--actions" role="group" aria-label="Order actions">
+                  <button class="toolbar-button" data-action="new-order">New Order</button>
+                  <button class="toolbar-button" data-action="open-bills">Bill List</button>
+                  <button class="toolbar-button" data-action="open-kitchen-queue">Kitchen Queue</button>
+                </div>
+                <div class="toolbar-group toolbar-group--modes" role="group" aria-label="Service mode">
+                  <button class="toolbar-button ${draft.orderType === "Delivery" ? "is-active" : ""}" data-action="set-order-type" data-type="Delivery">Delivery</button>
+                  <button class="toolbar-button ${draft.orderType === "TakeAway" ? "is-active" : ""}" data-action="set-order-type" data-type="TakeAway">Take Away</button>
+                  <button class="toolbar-button ${draft.orderType === "DineIn" ? "is-active" : ""}" data-action="set-order-type" data-type="DineIn">Dine In</button>
+                </div>
               </div>
             </div>
           </header>
@@ -1703,7 +1702,6 @@
                   <input id="pos-search" class="search-input search-input--pos" type="search" value="${escapeHtml(uiState.posSearch)}" placeholder="Search products">
                   <span class="surface-pill">${catalog.products.length} items</span>
                 </div>
-                <p class="section-copy section-copy--menu">${escapeHtml(menuCopy)}</p>
               </div>
               <div class="product-grid">
                 ${catalog.products.map(function (product) {

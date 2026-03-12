@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
@@ -16,6 +17,8 @@ urlpatterns = [
     path("catalog/pos/", PosCatalogView.as_view(), name="catalog-pos"),
     path("kitchen/queue/", KitchenQueueView.as_view(), name="kitchen-queue"),
     path("settings/current/", SettingsCurrentView.as_view(), name="settings-current"),
-    path("settings/reset-demo/", ResetDemoView.as_view(), name="settings-reset-demo"),
     path("", include(router.urls)),
 ]
+
+if settings.DEBUG:
+    urlpatterns.append(path("settings/reset-demo/", ResetDemoView.as_view(), name="settings-reset-demo"))

@@ -1,23 +1,44 @@
-﻿from decimal import Decimal
+from decimal import Decimal
 import json
 
 from django.db import transaction
 from django.db.models import Sum
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .demo_seed import ensure_demo_data, reset_demo_data
 from .models import Category, KOTTicket, Order, OrderItem, OrderLog, Product, ProductVariant, RestaurantProfile, Staff, StaffType, Table
+from .permissions import DemoResetPermission, PrototypeOperatorPermission
 from .serializers import CategorySerializer, OrderSerializer, ProductSerializer, RestaurantProfileSerializer, StaffSerializer, StaffTypeSerializer, TableSerializer
+from .throttles import ApiRequestThrottle, DemoResetThrottle, OrderWriteThrottle, WriteActionThrottle
 
 
 class DemoDataMixin:
     def initial(self, request, *args, **kwargs):
+        response = super().initial(request, *args, **kwargs)
         ensure_demo_data()
-        return super().initial(request, *args, **kwargs)
+        return response
+
+
+class ProtectedApiMixin:
+    permission_classes = [PrototypeOperatorPermission]
+    throttle_classes = [ApiRequestThrottle]
+
+
+class WriteThrottledMixin:
+    write_throttle_classes = [WriteActionThrottle]
+
+    def get_throttles(self):
+        throttle_classes = list(getattr(self, "throttle_classes", []))
+        request_method = getattr(self.request, "method", "GET").upper()
+        if request_method not in SAFE_METHODS:
+            throttle_classes.extend(getattr(self, "write_throttle_classes", []))
+        return [throttle() for throttle in throttle_classes]
 
 
 def sync_product_variants(product, variants):
@@ -44,7 +65,73 @@ def is_truthy(value):
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
-class CategoryViewSet(DemoDataMixin, viewsets.ModelViewSet):
+def normalize_order_type(order_type):
+    value = str(order_type or Order.OrderType.TAKE_AWAY).strip()
+    valid_types = {choice for choice, _ in Order.OrderType.choices}
+    if value not in valid_types:
+        raise ValueError("Unsupported order type.")
+    return value
+
+
+def resolve_table(table_id):
+    table = Table.objects.filter(pk=table_id).first()
+    if not table:
+        raise ValueError("Selected table was not found.")
+    return table
+
+
+def resolve_staff_member(staff_id, role_name):
+    member = Staff.objects.filter(pk=staff_id, is_active=True, staff_type__name__iexact=role_name).first()
+    if not member:
+        raise ValueError(f"Selected {role_name.lower()} was not found.")
+    return member
+
+
+def normalize_order_items(raw_items):
+    if not isinstance(raw_items, list):
+        raise ValueError("Invalid order items payload.")
+
+    normalized = []
+    for index, raw_item in enumerate(raw_items, start=1):
+        if not isinstance(raw_item, dict):
+            raise ValueError("Each order item must be an object.")
+
+        product_id = raw_item.get("product_id")
+        variant_id = raw_item.get("variant_id")
+        if not product_id or not variant_id:
+            raise ValueError("Each order item must include both a product and a variant.")
+
+        try:
+            qty = int(raw_item.get("qty", 1))
+        except (TypeError, ValueError):
+            raise ValueError("Each order item quantity must be a whole number.")
+
+        if qty < 1 or qty > 100:
+            raise ValueError("Each order item quantity must be between 1 and 100.")
+
+        product = Product.objects.filter(pk=product_id, is_active=True).first()
+        if not product:
+            raise ValueError("One or more selected products are unavailable.")
+
+        variant = ProductVariant.objects.filter(pk=variant_id, product_id=product.id).first()
+        if not variant:
+            raise ValueError("One or more selected variants are unavailable.")
+
+        line_id = str(raw_item.get("line_id", "")).strip() or f"{product.id}:{variant.id}:{index}"
+        normalized.append({
+            "line_id": line_id,
+            "product": product,
+            "variant": variant,
+            "title": product.name,
+            "variant_title": variant.title,
+            "qty": qty,
+            "unit_price": variant.price,
+        })
+
+    return normalized
+
+
+class CategoryViewSet(DemoDataMixin, WriteThrottledMixin, ProtectedApiMixin, viewsets.ModelViewSet):
     queryset = Category.objects.all()
     serializer_class = CategorySerializer
 
@@ -56,7 +143,7 @@ class CategoryViewSet(DemoDataMixin, viewsets.ModelViewSet):
         return Response(CategorySerializer(category).data)
 
 
-class ProductViewSet(DemoDataMixin, viewsets.ModelViewSet):
+class ProductViewSet(DemoDataMixin, WriteThrottledMixin, ProtectedApiMixin, viewsets.ModelViewSet):
     queryset = Product.objects.select_related("category").prefetch_related("variants")
     serializer_class = ProductSerializer
 
@@ -116,17 +203,17 @@ class ProductViewSet(DemoDataMixin, viewsets.ModelViewSet):
         return Response(self.get_serializer(product).data)
 
 
-class TableViewSet(DemoDataMixin, viewsets.ModelViewSet):
+class TableViewSet(DemoDataMixin, WriteThrottledMixin, ProtectedApiMixin, viewsets.ModelViewSet):
     queryset = Table.objects.all()
     serializer_class = TableSerializer
 
 
-class StaffTypeViewSet(DemoDataMixin, viewsets.ModelViewSet):
+class StaffTypeViewSet(DemoDataMixin, WriteThrottledMixin, ProtectedApiMixin, viewsets.ModelViewSet):
     queryset = StaffType.objects.all()
     serializer_class = StaffTypeSerializer
 
 
-class StaffViewSet(DemoDataMixin, viewsets.ModelViewSet):
+class StaffViewSet(DemoDataMixin, WriteThrottledMixin, ProtectedApiMixin, viewsets.ModelViewSet):
     queryset = Staff.objects.select_related("staff_type")
     serializer_class = StaffSerializer
 
@@ -140,17 +227,17 @@ class StaffViewSet(DemoDataMixin, viewsets.ModelViewSet):
         return queryset
 
 
-class PosCatalogView(DemoDataMixin, APIView):
+class PosCatalogView(DemoDataMixin, ProtectedApiMixin, APIView):
     def get(self, request):
         categories = Category.objects.filter(is_active=True)
         products = Product.objects.filter(is_active=True).select_related("category").prefetch_related("variants")
         return Response({
             "categories": CategorySerializer(categories, many=True).data,
-            "products": ProductSerializer(products, many=True).data,
+            "products": ProductSerializer(products, many=True, context={"request": request}).data,
         })
 
 
-class DashboardSummaryView(DemoDataMixin, APIView):
+class DashboardSummaryView(DemoDataMixin, ProtectedApiMixin, APIView):
     def get(self, request):
         profile = RestaurantProfile.objects.first()
         paid_orders = Order.objects.filter(status=Order.Status.PAID)
@@ -168,7 +255,7 @@ class DashboardSummaryView(DemoDataMixin, APIView):
         })
 
 
-class SettingsCurrentView(DemoDataMixin, APIView):
+class SettingsCurrentView(DemoDataMixin, WriteThrottledMixin, ProtectedApiMixin, APIView):
     def get_object(self):
         profile = RestaurantProfile.objects.first()
         if profile:
@@ -186,21 +273,31 @@ class SettingsCurrentView(DemoDataMixin, APIView):
 
 
 class ResetDemoView(DemoDataMixin, APIView):
+    permission_classes = [DemoResetPermission]
+    throttle_classes = [ApiRequestThrottle, DemoResetThrottle]
+
     def post(self, request):
         reset_demo_data()
         return Response({"detail": "Demo data reset."})
 
 
-class OrderViewSet(DemoDataMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+class OrderViewSet(DemoDataMixin, WriteThrottledMixin, ProtectedApiMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     queryset = Order.objects.select_related("table", "waiter", "rider").prefetch_related("items", "logs")
     serializer_class = OrderSerializer
+    write_throttle_classes = [OrderWriteThrottle]
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
         payload = request.data
         order_id = payload.get("order_id")
-        items = payload.get("items", [])
-        order_type = payload.get("order_type", Order.OrderType.TAKE_AWAY)
+        raw_items = payload.get("items", [])
+
+        try:
+            order_type = normalize_order_type(payload.get("order_type", Order.OrderType.TAKE_AWAY))
+            items = normalize_order_items(raw_items)
+        except ValueError as error:
+            return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
         table_id = payload.get("table_id")
         waiter_id = payload.get("waiter_id")
         rider_id = payload.get("rider_id")
@@ -217,8 +314,15 @@ class OrderViewSet(DemoDataMixin, mixins.ListModelMixin, mixins.RetrieveModelMix
         if order_type == Order.OrderType.DELIVERY and not rider_id:
             return Response({"detail": "Select a rider before sending a delivery order."}, status=status.HTTP_400_BAD_REQUEST)
 
+        try:
+            table = resolve_table(table_id) if order_type == Order.OrderType.DINE_IN else None
+            waiter = resolve_staff_member(waiter_id, "Waiter") if order_type == Order.OrderType.DINE_IN else None
+            rider = resolve_staff_member(rider_id, "Rider") if order_type == Order.OrderType.DELIVERY else None
+        except ValueError as error:
+            return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
         if order_id:
-            order = Order.objects.get(pk=order_id)
+            order = get_object_or_404(Order.objects.select_for_update(), pk=order_id)
             if order.status == Order.Status.PAID:
                 return Response({"detail": "Paid bills cannot be edited."}, status=status.HTTP_400_BAD_REQUEST)
             if order.status == Order.Status.CANCELLED:
@@ -228,9 +332,9 @@ class OrderViewSet(DemoDataMixin, mixins.ListModelMixin, mixins.RetrieveModelMix
             order = Order.objects.create(bill_no=Order.next_bill_no())
 
         order.order_type = order_type
-        order.table_id = table_id if order_type == Order.OrderType.DINE_IN else None
-        order.waiter_id = waiter_id if order_type == Order.OrderType.DINE_IN else None
-        order.rider_id = rider_id if order_type == Order.OrderType.DELIVERY else None
+        order.table = table
+        order.waiter = waiter
+        order.rider = rider
         order.delivery_location = delivery_location if order_type == Order.OrderType.DELIVERY else ""
         order.status = Order.Status.SENT_TO_KITCHEN
         order.submitted_at = timezone.now()
@@ -239,13 +343,13 @@ class OrderViewSet(DemoDataMixin, mixins.ListModelMixin, mixins.RetrieveModelMix
         for item in items:
             OrderItem.objects.create(
                 order=order,
-                product_id=item.get("product_id") or None,
-                variant_id=item.get("variant_id") or None,
-                line_id=item.get("line_id", ""),
-                title=item.get("title", ""),
-                variant_title=item.get("variant_title", ""),
-                qty=int(item.get("qty", 1)),
-                unit_price=Decimal(str(item.get("unit_price", 0))),
+                product=item["product"],
+                variant=item["variant"],
+                line_id=item["line_id"],
+                title=item["title"],
+                variant_title=item["variant_title"],
+                qty=item["qty"],
+                unit_price=item["unit_price"],
             )
 
         KOTTicket.objects.update_or_create(order=order, defaults={"status": KOTTicket.Status.PENDING})
@@ -297,7 +401,7 @@ class OrderViewSet(DemoDataMixin, mixins.ListModelMixin, mixins.RetrieveModelMix
         return Response(self.get_serializer(order).data)
 
 
-class KitchenQueueView(DemoDataMixin, APIView):
+class KitchenQueueView(DemoDataMixin, ProtectedApiMixin, APIView):
     def get(self, request):
         tickets = KOTTicket.objects.filter(status=KOTTicket.Status.PENDING).select_related("order", "order__table", "order__waiter", "order__rider").prefetch_related("order__items")
         return Response(OrderSerializer([ticket.order for ticket in tickets], many=True).data)
