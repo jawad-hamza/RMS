@@ -1,0 +1,12 @@
+{% extends 'restaurant/base.html' %}
+{% load static %}
+
+{% block content %}
+<div id="app"></div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{% static 'restaurant/js/enums.js' %}"></script>
+<script src="{% static 'restaurant/js/services.js' %}"></script>
+<script src="{% static 'restaurant/js/main.js' %}"></script>
+{% endblock %}

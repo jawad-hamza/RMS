@@ -1,0 +1,19 @@
+{% extends 'restaurant/base.html' %}
+
+{% block content %}
+<main class="launch-screen" style="min-height:100vh;display:grid;place-items:center;padding:24px;">
+  <section class="launch-card" style="width:min(100%,940px);">
+    <div class="brand-mark">RMS</div>
+    <p class="eyebrow">Django plus API-first restaurant platform</p>
+    <h1>Restaurant Management System</h1>
+    <p class="launch-copy">
+      Server-rendered entry pages, API-driven data, and a touchscreen-first frontend that can evolve into a mobile app later.
+    </p>
+    <div class="launch-actions">
+      <a class="primary-button" href="/dashboard/">Open Admin</a>
+      <a class="secondary-button" href="/pos/">Open POS</a>
+      <a class="ghost-button" href="/api/v1/">Browse API</a>
+    </div>
+  </section>
+</main>
+{% endblock %}
