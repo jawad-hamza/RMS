@@ -1,30 +1,46 @@
-# RMS Django Build
+# Restaurant Management System
 
-This workspace now contains a Django-first version of the restaurant management system.
+A touch-first restaurant system built with Django: take orders, send them to the kitchen, and manage the menu, tables and staff.
 
-Main pieces:
-- `manage.py` and `config/` for the Django project
-- `restaurant/` for models, API views, templates, static assets, and demo seeding
-- `restaurant/static/restaurant/js/services.js` for the API-backed frontend service layer
-- `restaurant/static/restaurant/js/main.js` for the touchscreen UI renderer
+![Order screen](docs/pos.png)
 
-Planned API surface:
-- `/api/v1/dashboard/summary/`
-- `/api/v1/catalog/pos/`
-- `/api/v1/categories/`
-- `/api/v1/products/`
-- `/api/v1/tables/`
-- `/api/v1/staff-types/`
-- `/api/v1/staff/`
-- `/api/v1/orders/`
-- `/api/v1/kitchen/queue/`
-- `/api/v1/settings/current/`
-- `/api/v1/settings/reset-demo/`
+## Features
 
-Setup once Python is available:
-1. Create a virtual environment.
-2. Install `requirements.txt`.
-3. Run `python manage.py makemigrations restaurant`.
-4. Run `python manage.py migrate`.
-5. Run `python manage.py seed_demo`.
-6. Run `python manage.py runserver`.
+- **Order screen** for dine-in, takeaway and delivery, with product sizes and search
+- **Kitchen queue** showing tickets waiting to be completed
+- **Tables** and waiter or rider assignment
+- **Back office** for categories, products, staff, reports and settings
+- **REST API** with rate limiting; prices are always recalculated on the server
+
+![Kitchen queue](docs/kitchen.png)
+
+## Run it
+
+You need Python 3.10 or newer.
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+# source .venv/bin/activate     # macOS or Linux
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py runserver
+```
+
+Open <http://127.0.0.1:8000>. The repository includes a small database of made-up demo data. To restore it, run `python manage.py seed_demo`.
+
+Run the tests with `python manage.py test`.
+
+## Project layout
+
+| Path | Contents |
+|---|---|
+| `config/` | Django settings and root URLs |
+| `restaurant/` | Models, API, pages, demo data and tests |
+| `frontend/` | The original static prototype |
+
+## Status
+
+This is a prototype for local use. In debug mode the API trusts local requests without a login, so don't put it online as it is. Receipt and kitchen printing are simulated.
+
+Settings can be changed with `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS` and `DJANGO_CSRF_TRUSTED_ORIGINS`.
